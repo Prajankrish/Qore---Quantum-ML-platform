@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Button, Card, Input } from '../components/UI';
-import { Atom, Loader2, ArrowLeft } from 'lucide-react';
+import { Loader2, ArrowLeft } from 'lucide-react';
 
 interface MockOAuthProps {
   provider: 'Google' | 'GitHub';

@@ -2,10 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sparkles, X, Send, Bot, User, Maximize2, Minimize2, HelpCircle, Zap, BookOpen, FlaskConical, Database, Cpu, RefreshCw } from 'lucide-react';
 import { PageView } from '../types';
-import { GoogleGenAI } from "@google/genai";
-
-// Get API key from Vite environment
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
+import { aiGenerateText, apiFetch } from '../services/backendClient';
 
 interface AICopilotProps {
   currentPage: PageView;
@@ -109,6 +106,14 @@ export const AICopilot: React.FC<AICopilotProps> = ({ currentPage }) => {
   const [isTyping, setIsTyping] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const [aiOnline, setAiOnline] = useState(false);
+
+  useEffect(() => {
+      apiFetch<{ geminiConfigured: boolean }>('/api/ai/status')
+        .then((res) => setAiOnline(Boolean(res.geminiConfigured)))
+        .catch(() => setAiOnline(false));
+  }, []);
+
   useEffect(() => {
       if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [messages, isOpen, isTyping]);
@@ -117,9 +122,7 @@ export const AICopilot: React.FC<AICopilotProps> = ({ currentPage }) => {
       setIsTyping(true);
       
       try {
-          if (GEMINI_API_KEY) {
-              const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const systemPrompt = `You are Qore AI, an expert assistant for a Quantum Machine Learning educational platform called Qore.
+          const systemPrompt = `You are Qore AI, an expert assistant for a Quantum Machine Learning educational platform called Qore.
 
 CONTEXT:
 - User is currently on the "${currentPage}" page
@@ -151,27 +154,21 @@ ${currentPage === 'datasets' ? 'User is in Datasets - can upload CSV data, run A
 ${currentPage === 'research' ? 'User is in Research - can search arXiv/IEEE papers, view citation graphs' : ''}
 ${currentPage === 'overview' ? 'User is on Dashboard - sees XP progress, streaks, quick actions' : ''}`;
 
-              const response = await ai.models.generateContent({
-                  model: 'gemini-2.0-flash',
-                  contents: userQuery,
-                  config: {
-                      systemInstruction: systemPrompt,
-                      maxOutputTokens: 1024,
-                      temperature: 0.7,
-                  }
-              });
+          const aiText = await aiGenerateText({
+              prompt: userQuery,
+              model: 'gemini-2.0-flash',
+              systemInstruction: systemPrompt,
+          });
 
-              const text = response.text || getFallbackResponse(userQuery, currentPage);
-              setMessages(prev => [...prev, { id: Date.now().toString(), role: 'assistant', text }]);
+          if (aiText) {
+              setMessages(prev => [...prev, { id: Date.now().toString(), role: 'assistant', text: aiText }]);
           } else {
-              // Enhanced Fallback Logic
-              await new Promise(r => setTimeout(r, 800 + Math.random() * 400));
+              await new Promise(r => setTimeout(r, 500));
               const response = getFallbackResponse(userQuery, currentPage);
               setMessages(prev => [...prev, { id: Date.now().toString(), role: 'assistant', text: response }]);
           }
       } catch (error) {
           console.error("AI Error:", error);
-          // Use fallback on error
           const fallback = getFallbackResponse(userQuery, currentPage);
           setMessages(prev => [...prev, { id: Date.now().toString(), role: 'assistant', text: fallback }]);
       } finally {
@@ -218,8 +215,8 @@ ${currentPage === 'overview' ? 'User is on Dashboard - sees XP progress, streaks
                      <div>
                          <h3 className="font-bold">Qore Copilot</h3>
                          <p className="text-[10px] opacity-80 flex items-center gap-1.5">
-                             <span className={`w-1.5 h-1.5 rounded-full ${GEMINI_API_KEY ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></span> 
-                             {GEMINI_API_KEY ? 'Gemini 2.0 Flash' : 'Offline Mode (Limited)'}
+                             <span className={`w-1.5 h-1.5 rounded-full ${aiOnline ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></span> 
+                             {aiOnline ? 'Gemini Proxy Online' : 'Local Knowledge Mode'}
                          </p>
                      </div>
                  </div>

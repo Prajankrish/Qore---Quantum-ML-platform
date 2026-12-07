@@ -410,7 +410,7 @@ const CheckoutForm: React.FC<{ plan: string, onSuccess: (inv: Invoice) => void, 
         setLoading(true);
         setError(null);
 
-        const cardElement = elements.getElement(CardElement);
+        const cardElement = elements.getElement('card');
         if (!cardElement) return;
 
         // 1. Simulate getting a Client Secret from backend

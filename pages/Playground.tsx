@@ -9,7 +9,7 @@ import { PredictionResult, DatasetName, QuantumState, DatasetPreview, QuantumSni
 import { DATASET_CONFIGS, COLORS } from '../constants';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { Zap, Upload, FileUp, Layers, ChevronRight, Activity, Lightbulb, Eye, Sigma, TableProperties, Code, Sparkles, Loader2, BookTemplate, AlertTriangle } from 'lucide-react';
-import { GoogleGenAI } from "@google/genai";
+import { aiGenerateText } from '../services/backendClient';
 
 interface FeatureConfig {
   name: string;
@@ -115,7 +115,11 @@ export const Playground: React.FC = () => {
         const text = e.target?.result as string;
         if (!text) return;
         const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-        if (lines.length < 2) { alert("Invalid CSV."); setLoading(false); return; }
+        if (lines.length < 2) {
+            if ((window as any).notify) (window as any).notify('error', 'Invalid CSV: requires a header row and at least one data row.');
+            setLoading(false);
+            return;
+        }
 
         const headers = lines[0].split(',');
         const dataRows = lines.slice(1, 51).map(line => line.split(',').map(parseFloat));
@@ -174,26 +178,20 @@ export const Playground: React.FC = () => {
       setAnalyzing(true);
       
       try {
-          if (process.env.API_KEY) {
-              const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-              const prompt = `Analyze this prediction comparison for a Quantum Machine Learning educational tool:
-              Dataset: ${activeDataset}
-              Features: ${features.join(', ')}
-              
-              Classical Model (${classicalModel}): Predicted Class ${classicalPred.className} (Conf: ${Math.max(...classicalPred.probabilities.map(p=>p.value)).toFixed(2)})
-              Quantum VQC: Predicted Class ${quantumPred.className} (Conf: ${Math.max(...quantumPred.probabilities.map(p=>p.value)).toFixed(2)})
-              
-              Explain why the VQC might differ or agree. Mention things like "Linear separability vs Quantum Feature Maps" or "Kernel trick". Be concise (2-3 sentences).`;
-              
-              const response = await ai.models.generateContent({
-                  model: 'gemini-3-pro-preview',
-                  contents: prompt
-              });
-              setAiAnalysis(response.text || "Analysis complete.");
+          const prompt = `Analyze this prediction comparison for a Quantum Machine Learning educational tool:
+          Dataset: ${activeDataset}
+          Features: ${features.join(', ')}
+          
+          Classical Model (${classicalModel}): Predicted Class ${classicalPred.className} (Conf: ${Math.max(...classicalPred.probabilities.map(p=>p.value)).toFixed(2)})
+          Quantum VQC: Predicted Class ${quantumPred.className} (Conf: ${Math.max(...quantumPred.probabilities.map(p=>p.value)).toFixed(2)})
+          
+          Explain why the VQC might differ or agree. Mention things like "Linear separability vs Quantum Feature Maps" or "Kernel trick". Be concise (2-3 sentences).`;
+
+          const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash' });
+          if (text) {
+              setAiAnalysis(text);
           } else {
-              // Fallback
-              await new Promise(r => setTimeout(r, 1000));
-              setAiAnalysis("AI Analysis requires API Key. Generally, VQC models capture non-linear correlations better than simple linear classifiers.");
+              setAiAnalysis("Generally, VQC models map features into a higher-dimensional Hilbert space via parameterized rotations, capturing non-linear correlations differently from linear classical baselines.");
           }
       } catch (e) {
           setAiAnalysis("Failed to analyze.");

@@ -220,7 +220,7 @@ const UserManagementTab: React.FC = () => {
     const [search, setSearch] = useState('');
 
     useEffect(() => {
-        setUsers(authService.getUsers());
+        authService.fetchAllUsers().then(setUsers);
     }, []);
 
     const filteredUsers = users.filter(u => 

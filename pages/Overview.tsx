@@ -3,6 +3,10 @@ import React, { useEffect, useState } from 'react';
 import { PageView, User } from '../types';
 import { Button, Card, SectionTitle, Badge } from '../components/UI';
 import { authService } from '../services/auth';
+import { api } from '../services/api';
+import { apiFetch } from '../services/backendClient';
+import { CORE_CURRICULUM, getRankForXp } from '../data/curriculum';
+import { DATASET_CONFIGS } from '../constants';
 import { 
   Activity, Cpu, ShieldCheck, Play, ArrowRight, GraduationCap, 
   BookOpen, Trophy, Sparkles, Rocket, FlaskConical, Target, 
@@ -18,7 +22,10 @@ export const Overview: React.FC<OverviewProps> = ({ onNavigate }) => {
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
-    setUser(authService.getCurrentUser());
+    const refreshUser = () => setUser(authService.getCurrentUser());
+    refreshUser();
+    window.addEventListener('qoreProgressUpdated', refreshUser);
+    return () => window.removeEventListener('qoreProgressUpdated', refreshUser);
   }, []);
 
   if (user?.role === 'student') {
@@ -31,12 +38,17 @@ export const Overview: React.FC<OverviewProps> = ({ onNavigate }) => {
 // --- STUDENT DASHBOARD (Gamified & Educational) ---
 const StudentDashboard: React.FC<{ user: User, onNavigate: (page: PageView) => void }> = ({ user, onNavigate }) => {
   
+  const totalXp = user.xp || 0;
+  const completedCount = user.completedModuleIds?.length || 0;
+  const totalLessons = CORE_CURRICULUM.length;
+  const rank = getRankForXp(totalXp);
+
   // Define modules mapped to user progress keys
   const modules = [
-     { id: 'basics', title: "Quantum Basics", icon: <AtomIcon />, color: "bg-emerald-500", target: PageView.LEARN, desc: "Concept Review" },
-     { id: 'gates', title: "Gate Logic", icon: <BinaryIcon />, color: "bg-amber-500", target: PageView.PLAYGROUND, desc: "Try Gates in Lab" },
-     { id: 'vqc', title: "VQC Models", icon: <BrainCircuit />, color: "bg-violet-500", target: PageView.TRAINING, desc: "See Circuit Topology" },
-     { id: 'mitigation', title: "Noise Correction", icon: <ShieldCheck />, color: "bg-blue-500", target: PageView.MITIGATION, desc: "Run ZNE Analysis" },
+     { id: 'basics', title: "Quantum Basics", icon: <AtomIcon />, color: "bg-emerald-500", target: PageView.LEARN, desc: "Qubits & Superposition" },
+     { id: 'gates', title: "Gate Logic", icon: <BinaryIcon />, color: "bg-amber-500", target: PageView.PLAYGROUND, desc: "Gates & Entanglement" },
+     { id: 'vqc', title: "VQC Models", icon: <BrainCircuit />, color: "bg-violet-500", target: PageView.TRAINING, desc: "Feature Maps & Ansatz" },
+     { id: 'mitigation', title: "Noise Correction", icon: <ShieldCheck />, color: "bg-blue-500", target: PageView.MITIGATION, desc: "NISQ & ZNE Analysis" },
   ];
 
   return (
@@ -76,20 +88,22 @@ const StudentDashboard: React.FC<{ user: User, onNavigate: (page: PageView) => v
                <div className="flex justify-between items-center mb-6">
                   <div>
                       <p className="text-xs text-violet-200 font-bold uppercase">Current Rank</p>
-                      <p className="text-xl font-black flex items-center gap-2"><Medal className="w-5 h-5 text-yellow-400"/> Novice</p>
+                      <p className="text-xl font-black flex items-center gap-2"><Medal className="w-5 h-5 text-yellow-400"/> {rank}</p>
                   </div>
                   <div className="text-right">
                       <p className="text-xs text-violet-200 font-bold uppercase">Total XP</p>
-                      <p className="text-xl font-black">1,250</p>
+                      <p className="text-xl font-black">{totalXp.toLocaleString()}</p>
                   </div>
                </div>
-               <div className="bg-white/20 rounded-xl p-4 flex items-center gap-3">
-                   <div className="p-2 bg-emerald-500 rounded-lg text-white shadow-md">
-                       <Flame className="w-5 h-5 fill-current" />
-                   </div>
-                   <div>
-                       <p className="text-sm font-bold">{user.streak || 1} Day Streak</p>
-                       <p className="text-xs text-violet-100 font-medium">Keep it up!</p>
+               <div className="bg-white/20 rounded-xl p-4 flex items-center justify-between gap-3">
+                   <div className="flex items-center gap-3">
+                       <div className="p-2 bg-emerald-500 rounded-lg text-white shadow-md">
+                           <Flame className="w-5 h-5 fill-current" />
+                       </div>
+                       <div>
+                           <p className="text-sm font-bold">{user.streak || 1} Day Streak</p>
+                           <p className="text-xs text-violet-100 font-medium">{completedCount}/{totalLessons} Lessons Done</p>
+                       </div>
                    </div>
                </div>
             </div>
@@ -139,18 +153,30 @@ const StudentDashboard: React.FC<{ user: User, onNavigate: (page: PageView) => v
 
 // --- RESEARCHER DASHBOARD (Professional SaaS) ---
 const ResearcherDashboard: React.FC<{ onNavigate: (page: PageView) => void }> = ({ onNavigate }) => {
-  // Live Monitor State
-  const [qpuLoad, setQpuLoad] = useState(42);
-  const [queueSize, setQueueSize] = useState(3);
-  
+  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+  const models = api.getModels();
+  const experiments = api.getExperiments();
+  const customDatasets = api.getCustomDatasets();
+  const totalDatasets = Object.keys(DATASET_CONFIGS).length + customDatasets.length;
+  const topAccuracy =
+    models.length > 0
+      ? Math.max(...models.map((m) => m.metrics.accuracy || 0))
+      : experiments.length > 0
+      ? Math.max(...experiments.map((e) => e.metrics.finalAccuracy || 0))
+      : null;
+
   useEffect(() => {
-      // Simulate live monitoring
-      const interval = setInterval(() => {
-          setQpuLoad(prev => Math.min(100, Math.max(20, prev + Math.floor(Math.random() * 10) - 5)));
-          setQueueSize(prev => Math.max(0, prev + Math.floor(Math.random() * 3) - 1));
-      }, 3000);
-      return () => clearInterval(interval);
+    apiFetch<{ status: string }>('/api/health')
+      .then((res) => setBackendOnline(res.status === 'healthy'))
+      .catch(() => setBackendOnline(false));
   }, []);
+
+  const stepColorMap: Record<string, string> = {
+    violet: 'bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400 border-violet-100 dark:border-violet-900',
+    indigo: 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900',
+    blue: 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-900',
+    emerald: 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-900',
+  };
 
   return (
     <div className="space-y-12 animate-fade-in">
@@ -160,15 +186,15 @@ const ResearcherDashboard: React.FC<{ onNavigate: (page: PageView) => void }> = 
                 <div className="absolute top-0 right-0 -mt-10 -mr-10 w-64 h-64 bg-violet-500 opacity-20 rounded-full blur-3xl"></div>
                 
                 <div className="relative z-10">
-                    <div className="inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold mb-4 border border-emerald-500/20 animate-pulse">
+                    <div className="inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold mb-4 border border-emerald-500/20">
                         <span className="flex h-2 w-2 rounded-full bg-emerald-400 mr-2 shadow-[0_0_8px_rgba(52,211,153,0.8)]"></span>
-                        System Operational
+                        NumPy Statevector Engine
                     </div>
                     <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-4 leading-tight">
                         Quantum Hybrid Intelligence
                     </h1>
                     <p className="text-slate-400 mb-8 max-w-lg font-medium">
-                        Deploy, train, and version control VQC models with automated circuit architecture search.
+                        Deploy, train, and version control VQC models with statevector simulation and error mitigation.
                     </p>
                     <div className="flex gap-4">
                         <Button onClick={() => onNavigate(PageView.PLAYGROUND)} className="px-6 shadow-violet-500/20">Launch Playground</Button>
@@ -177,55 +203,54 @@ const ResearcherDashboard: React.FC<{ onNavigate: (page: PageView) => void }> = 
                 </div>
           </div>
 
-          {/* Live Monitor Card */}
+          {/* Engine Status Card */}
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 p-6 shadow-sm flex flex-col gap-6 relative overflow-hidden transition-colors">
               <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-violet-500 via-indigo-500 to-emerald-500"></div>
               <div className="flex justify-between items-center border-b border-slate-50 dark:border-slate-800 pb-4">
-                  <h3 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><Server className="w-5 h-5 text-indigo-500"/> Live Status</h3>
-                  <Badge color="green">Online</Badge>
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2"><Server className="w-5 h-5 text-indigo-500"/> Engine Status</h3>
+                  <Badge color={backendOnline ? 'green' : backendOnline === false ? 'amber' : 'gray'}>
+                    {backendOnline ? 'API Connected' : backendOnline === false ? 'Local Fallback' : 'Checking...'}
+                  </Badge>
               </div>
               
               <div className="space-y-4">
-                  <div>
-                      <div className="flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
-                          <span>QPU Load (Simulated)</span>
-                          <span className={qpuLoad > 80 ? 'text-red-500' : 'text-slate-800 dark:text-slate-200'}>{qpuLoad}%</span>
-                      </div>
-                      <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden">
-                          <div className={`h-full rounded-full transition-all duration-1000 ${qpuLoad > 80 ? 'bg-red-500' : 'bg-indigo-500'}`} style={{width: `${qpuLoad}%`}}></div>
-                      </div>
+                  <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
+                      <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Simulator Backend</span>
+                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                        {backendOnline ? 'NumPy Statevector' : 'Client Math'}
+                      </span>
                   </div>
                   
                   <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
-                      <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Active Jobs</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">1</span>
+                      <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Saved Experiments</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">{experiments.length}</span>
                   </div>
                   
                   <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
-                      <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Queue Depth</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">{queueSize}</span>
+                      <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Registered Models</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">{models.length}</span>
                   </div>
               </div>
           </div>
       </div>
 
-      {/* Quick Stats / Recent Activity */}
+      {/* Quick Stats / Real Activity */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
           <Card className="p-4 flex items-center gap-4 border-l-4 border-l-blue-500 shadow-sm">
               <div className="p-3 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400"><Database size={20}/></div>
-              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">3</p><p className="text-xs font-bold text-slate-400 uppercase">Datasets</p></div>
+              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">{totalDatasets}</p><p className="text-xs font-bold text-slate-400 uppercase">Available Datasets</p></div>
           </Card>
           <Card className="p-4 flex items-center gap-4 border-l-4 border-l-violet-500 shadow-sm">
               <div className="p-3 rounded-full bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400"><Cpu size={20}/></div>
-              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">12</p><p className="text-xs font-bold text-slate-400 uppercase">Models Trained</p></div>
+              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">{models.length}</p><p className="text-xs font-bold text-slate-400 uppercase">Models Trained</p></div>
           </Card>
           <Card className="p-4 flex items-center gap-4 border-l-4 border-l-emerald-500 shadow-sm">
               <div className="p-3 rounded-full bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400"><Trophy size={20}/></div>
-              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">96.2%</p><p className="text-xs font-bold text-slate-400 uppercase">Top Accuracy</p></div>
+              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">{topAccuracy !== null ? `${(topAccuracy * 100).toFixed(1)}%` : '--'}</p><p className="text-xs font-bold text-slate-400 uppercase">Top Accuracy</p></div>
           </Card>
           <Card className="p-4 flex items-center gap-4 border-l-4 border-l-amber-500 shadow-sm">
               <div className="p-3 rounded-full bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400"><Clock size={20}/></div>
-              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">24m</p><p className="text-xs font-bold text-slate-400 uppercase">Compute Time</p></div>
+              <div><p className="text-2xl font-bold text-slate-800 dark:text-slate-100">{experiments.length}</p><p className="text-xs font-bold text-slate-400 uppercase">Training Runs</p></div>
           </Card>
       </div>
 
@@ -244,7 +269,7 @@ const ResearcherDashboard: React.FC<{ onNavigate: (page: PageView) => void }> = 
                     onNavigate(targets[idx]);
                 }}>
                     <div className="flex items-center mb-4">
-                        <span className={`flex items-center justify-center w-12 h-12 rounded-2xl bg-${step.color}-50 dark:bg-${step.color}-900/20 text-${step.color}-600 dark:text-${step.color}-400 font-bold mr-4 shadow-sm border border-${step.color}-100 dark:border-${step.color}-900 group-hover:scale-110 transition-transform`}>
+                        <span className={`flex items-center justify-center w-12 h-12 rounded-2xl font-bold mr-4 shadow-sm border group-hover:scale-110 transition-transform ${stepColorMap[step.color]}`}>
                             {step.icon}
                         </span>
                         <h4 className="font-bold text-slate-800 dark:text-slate-100 text-lg group-hover:text-violet-600 dark:group-hover:text-violet-400 transition-colors">{step.title}</h4>

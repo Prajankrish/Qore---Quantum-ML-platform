@@ -2,7 +2,6 @@
 import React, { useState, useEffect } from 'react';
 import { Modal, Button } from './UI';
 import { Copy, Check, Terminal, Sparkles, Loader2, Cpu, Wrench, ShieldCheck, AlertTriangle } from 'lucide-react';
-import { GoogleGenAI } from "@google/genai";
 import { api } from '../services/api';
 import { CircuitAnalysis } from '../types';
 

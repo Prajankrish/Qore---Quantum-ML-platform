@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Card, SectionTitle, Button, Input, Badge, Select, Modal } from '../components/UI';
+import { Card, SectionTitle, Button, Input, Badge, Select, Modal, SkeletonCard } from '../components/UI';
 import { CitationGraph } from '../components/CitationGraph';
 import { api } from '../services/api';
 import { ResearchPaper, TrendingTopic, PaperAnalysis } from '../types';
@@ -298,12 +298,10 @@ export const Research: React.FC = () => {
       </div>
 
       {loading ? (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-400 space-y-4 bg-slate-50/50 dark:bg-slate-900/50 rounded-3xl border-2 border-dashed border-slate-100 dark:border-slate-800 animate-fade-in">
-              <Loader2 className="w-10 h-10 text-violet-500 animate-spin" />
-              <div className="text-center">
-                  <p className="font-black text-sm uppercase tracking-widest text-slate-600 dark:text-slate-300">Searching Repositories...</p>
-                  <p className="text-xs font-medium opacity-60">Leveraging Gemini 3 for cross-referenced citation retrieval</p>
-              </div>
+          <div className="space-y-4 animate-fade-in pb-20">
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
           </div>
       ) : viewMode === 'graph' && displayPapers.length > 0 ? (
           <div className="animate-fade-in">

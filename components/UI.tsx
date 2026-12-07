@@ -34,13 +34,30 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ notifications, r
 };
 
 export const Modal: React.FC<{ isOpen: boolean; onClose: () => void; title: string; children: React.ReactNode }> = ({ isOpen, onClose, title, children }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[80vh]">
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[85vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
          <div className="flex justify-between items-center p-6 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50">
             <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100">{title}</h3>
-            <button onClick={onClose} className="p-2 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-full transition-colors"><X className="w-5 h-5 text-slate-500 dark:text-slate-400"/></button>
+            <button onClick={onClose} aria-label="Close modal" className="p-2 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-full transition-colors"><X className="w-5 h-5 text-slate-500 dark:text-slate-400"/></button>
          </div>
          <div className="p-6 overflow-y-auto custom-scrollbar">
             {children}
@@ -195,4 +212,43 @@ export const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement> & { lab
 
 export const Divider: React.FC = () => (
     <hr className="border-slate-100 dark:border-slate-800 my-6" />
+);
+
+export const SkeletonCard: React.FC<{ lines?: number; className?: string }> = ({ lines = 3, className = "" }) => (
+  <div className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 p-6 animate-pulse ${className}`}>
+    <div className="flex items-center gap-4 mb-4">
+      <div className="w-11 h-11 rounded-xl bg-slate-200 dark:bg-slate-800 flex-shrink-0" />
+      <div className="flex-1 space-y-2">
+        <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-1/3" />
+        <div className="h-3 bg-slate-100 dark:bg-slate-800/70 rounded w-1/4" />
+      </div>
+    </div>
+    <div className="space-y-2.5">
+      {Array.from({ length: lines }).map((_, idx) => (
+        <div
+          key={idx}
+          className={`h-3 bg-slate-100 dark:bg-slate-800/70 rounded ${idx === lines - 1 ? 'w-2/3' : 'w-full'}`}
+        />
+      ))}
+    </div>
+  </div>
+);
+
+export const ConfirmModal: React.FC<{
+  isOpen: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}> = ({ isOpen, title, message, confirmLabel = 'Confirm', onConfirm, onCancel }) => (
+  <Modal isOpen={isOpen} onClose={onCancel} title={title}>
+    <div className="space-y-6">
+      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{message}</p>
+      <div className="flex justify-end gap-3">
+        <Button variant="outline" onClick={onCancel}>Cancel</Button>
+        <Button variant="danger" onClick={onConfirm}>{confirmLabel}</Button>
+      </div>
+    </div>
+  </Modal>
 );

@@ -1,5 +1,5 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { Overview } from './pages/Overview';
 import { Playground } from './pages/Playground';
@@ -26,165 +26,298 @@ import { ToastContainer } from './components/UI';
 import { CommandPalette } from './components/CommandPalette';
 import { AICopilot } from './components/AICopilot';
 
+export const PAGE_TO_PATH: Record<PageView, string> = {
+  [PageView.LANDING]: '/',
+  [PageView.AUTH]: '/login',
+  [PageView.OVERVIEW]: '/overview',
+  [PageView.LEARN]: '/learn',
+  [PageView.PLAYGROUND]: '/playground',
+  [PageView.TRAINING]: '/training',
+  [PageView.EVALUATION]: '/evaluation',
+  [PageView.MITIGATION]: '/mitigation',
+  [PageView.RESEARCH]: '/research',
+  [PageView.DOC_INSIGHT]: '/doc-insight',
+  [PageView.EXPERIMENTS]: '/experiments',
+  [PageView.MODEL_HUB]: '/model-hub',
+  [PageView.DATASETS]: '/datasets',
+  [PageView.SWEEP]: '/sweep',
+  [PageView.BILLING]: '/billing',
+  [PageView.ADMIN]: '/admin',
+  [PageView.USER_GUIDE]: '/user-guide',
+  [PageView.PROFILE]: '/profile',
+};
+
+const pathToPageView = (pathname: string): PageView => {
+  if (pathname.startsWith('/learn')) return PageView.LEARN;
+  const matched = (Object.entries(PAGE_TO_PATH) as [PageView, string][]).find(
+    ([, path]) => path === pathname
+  );
+  return matched ? matched[0] : PageView.OVERVIEW;
+};
+
+const AuthCallbackHandler: React.FC<{
+  onSuccess: () => void;
+  onError: (msg: string) => void;
+}> = ({ onSuccess, onError }) => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const run = async () => {
+      const params = new URLSearchParams(location.search);
+      const error = params.get('error');
+      const token = params.get('token');
+
+      if (error) {
+        onError(`Authentication failed: ${error.replace(/_/g, ' ')}`);
+        navigate('/login', { replace: true });
+        return;
+      }
+
+      if (token) {
+        const user = await authService.fetchCurrentUser(token);
+        if (user) {
+          onSuccess();
+          return;
+        }
+        onError('Unable to verify session token with server.');
+      }
+
+      navigate('/login', { replace: true });
+    };
+    void run();
+  }, [location.search, navigate, onSuccess, onError]);
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 font-semibold">
+      Completing sign-in...
+    </div>
+  );
+};
+
 const App: React.FC = () => {
-  const [showLanding, setShowLanding] = useState(true);
-  const [currentPage, setCurrentPage] = useState<PageView>(PageView.OVERVIEW);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => !!authService.getCurrentUser());
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [mockOAuthProvider, setMockOAuthProvider] = useState<'Google' | 'GitHub' | null>(null);
-
-  // Command Palette State
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
 
-  // Theme State
   const [isDarkMode, setIsDarkMode] = useState(() => {
     if (typeof window !== 'undefined') {
-        return localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      return (
+        localStorage.theme === 'dark' ||
+        (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)
+      );
     }
     return false;
   });
 
-  const toggleTheme = () => {
-      setIsDarkMode(prev => !prev);
-  };
+  const toggleTheme = () => setIsDarkMode((prev) => !prev);
 
   useEffect(() => {
-      const root = window.document.documentElement;
-      if (isDarkMode) {
-          root.classList.add('dark');
-          localStorage.setItem('theme', 'dark');
-      } else {
-          root.classList.remove('dark');
-          localStorage.setItem('theme', 'light');
-      }
+    const root = window.document.documentElement;
+    if (isDarkMode) {
+      root.classList.add('dark');
+      localStorage.setItem('theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      localStorage.setItem('theme', 'light');
+    }
   }, [isDarkMode]);
 
-  // Command Palette Keyboard Listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-            e.preventDefault();
-            setIsPaletteOpen(prev => !prev);
-        }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault();
+        setIsPaletteOpen((prev) => !prev);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Global Notification Handler
-  const notify = (type: 'success' | 'error' | 'info', message: string) => {
+  const notify = useCallback((type: 'success' | 'error' | 'info', message: string) => {
     const id = Date.now().toString();
-    setNotifications(prev => [...prev, { id, type, message }]);
+    setNotifications((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
-        setNotifications(prev => prev.filter(n => n.id !== id));
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
     }, 4000);
-  };
-
-  (window as any).notify = notify;
+  }, []);
 
   useEffect(() => {
-    const user = authService.getCurrentUser();
-    setIsAuthenticated(!!user);
-  }, [currentPage]);
+    (window as any).notify = notify;
+  }, [notify]);
+
+  useEffect(() => {
+    authService.clearLegacyAuthData();
+    setIsAuthenticated(!!authService.getCurrentUser());
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const syncSession = async () => {
+      const user = await authService.fetchCurrentUser();
+      if (user) {
+        setIsAuthenticated(true);
+        window.dispatchEvent(new CustomEvent('qoreProgressUpdated'));
+      } else {
+        setIsAuthenticated(false);
+      }
+    };
+    void syncSession();
+  }, []);
+
+  const handleNavigate = useCallback(
+    (page: PageView) => {
+      navigate(PAGE_TO_PATH[page] || '/overview');
+    },
+    [navigate]
+  );
 
   const handleLoginSuccess = () => {
     setIsAuthenticated(true);
     const user = authService.getCurrentUser();
-    
-    // Auto-redirect admins to the Admin Console
+    const redirectTo = (location.state as { from?: string } | null)?.from;
+
     if (user?.role === 'admin') {
-        setCurrentPage(PageView.ADMIN);
-        notify('success', 'Welcome back, Administrator.');
+      navigate('/admin', { replace: true });
+      notify('success', 'Welcome back, Administrator.');
     } else {
-        setCurrentPage(PageView.OVERVIEW);
-        notify('success', 'Welcome back to Qore!');
+      navigate(redirectTo && redirectTo !== '/login' ? redirectTo : '/overview', { replace: true });
+      notify('success', 'Welcome back to Qore!');
     }
   };
 
   const handleLogout = () => {
     authService.logout();
     setIsAuthenticated(false);
-    setShowLanding(true);
-    setCurrentPage(PageView.OVERVIEW); 
+    navigate('/', { replace: true });
     notify('info', 'Logged out successfully');
   };
 
   const handleMockOAuthSuccess = (provider: 'Google' | 'GitHub') => {
-      authService.loginWithProvider(provider, 'student'); // Default to student if not specified
-      setMockOAuthProvider(null);
-      handleLoginSuccess();
+    authService.loginWithProvider(provider, 'student');
+    setMockOAuthProvider(null);
+    handleLoginSuccess();
   };
 
-  const renderPage = () => {
-    // Basic route guard
-    const user = authService.getCurrentUser();
-    
-    switch (currentPage) {
-      case PageView.OVERVIEW: return <Overview onNavigate={setCurrentPage} />;
-      case PageView.LEARN: return <Learn onNavigate={setCurrentPage} />;
-      case PageView.MODEL_HUB: return <ModelHub onNavigate={setCurrentPage} />;
-      case PageView.PLAYGROUND: return <Playground />;
-      case PageView.TRAINING: return <Training onNavigate={setCurrentPage} />;
-      case PageView.EVALUATION: return <Evaluation />;
-      case PageView.MITIGATION: return <ErrorMitigation />;
-      case PageView.RESEARCH: return <Research />;
-      case PageView.DOC_INSIGHT: return <DocInsight />;
-      case PageView.EXPERIMENTS: return <Experiments />;
-      case PageView.DATASETS: return <Datasets />;
-      case PageView.SWEEP: return <Sweep />;
-      case PageView.BILLING: return <Billing />;
-      case PageView.USER_GUIDE: return <UserGuide />;
-      case PageView.ADMIN: 
-          // Guard: Only allow admins
-          return user?.role === 'admin' ? <AdminBroadcast /> : <Overview onNavigate={setCurrentPage} />;
-      case PageView.PROFILE: return <Profile onLogout={handleLogout} onNavigate={setCurrentPage} />;
-      case PageView.AUTH: return <Auth onLoginSuccess={handleLoginSuccess} onSocialLogin={setMockOAuthProvider} />;
-      default: return <Overview onNavigate={setCurrentPage} />;
-    }
-  };
+  const currentPage = pathToPageView(location.pathname);
+  const currentUser = authService.getCurrentUser();
 
-  if (showLanding && !isAuthenticated) {
-    return <Landing onEnter={() => setShowLanding(false)} />;
-  }
-
-  // Intercept for Mock OAuth flow
   if (mockOAuthProvider) {
-      return <MockOAuth provider={mockOAuthProvider} onLogin={() => handleMockOAuthSuccess(mockOAuthProvider)} onCancel={() => setMockOAuthProvider(null)} />;
-  }
-
-  if (!isAuthenticated) {
     return (
-      <>
-        <Auth onLoginSuccess={handleLoginSuccess} onSocialLogin={setMockOAuthProvider} />
-        <ToastContainer notifications={notifications} removeNotification={(id) => setNotifications(prev => prev.filter(n => n.id !== id))} />
-      </>
+      <MockOAuth
+        provider={mockOAuthProvider}
+        onLogin={() => handleMockOAuthSuccess(mockOAuthProvider)}
+        onCancel={() => setMockOAuthProvider(null)}
+      />
     );
   }
 
   return (
     <>
-      <Layout 
-        currentPage={currentPage} 
-        onNavigate={setCurrentPage}
-        isDarkMode={isDarkMode}
-        toggleTheme={toggleTheme}
-        onLogout={handleLogout}
-      >
-        {renderPage()}
-      </Layout>
-      
-      {/* Global Features */}
-      <CommandPalette 
-        isOpen={isPaletteOpen} 
-        onClose={() => setIsPaletteOpen(false)} 
-        onNavigate={setCurrentPage}
-        toggleTheme={toggleTheme}
-        isDarkMode={isDarkMode}
-        onLogout={handleLogout}
+      <Routes>
+        <Route
+          path="/auth/callback"
+          element={
+            <AuthCallbackHandler
+              onSuccess={handleLoginSuccess}
+              onError={(msg) => notify('error', msg)}
+            />
+          }
+        />
+
+        {!isAuthenticated ? (
+          <>
+            <Route
+              path="/"
+              element={
+                <Landing
+                  onEnter={() => navigate('/login')}
+                  isDarkMode={isDarkMode}
+                  toggleTheme={toggleTheme}
+                />
+              }
+            />
+            <Route
+              path="/login"
+              element={<Auth onLoginSuccess={handleLoginSuccess} onSocialLogin={setMockOAuthProvider} />}
+            />
+            <Route
+              path="*"
+              element={<Navigate to="/login" state={{ from: location.pathname }} replace />}
+            />
+          </>
+        ) : (
+          <Route
+            path="*"
+            element={
+              <>
+                <Layout
+                  currentPage={currentPage}
+                  onNavigate={handleNavigate}
+                  isDarkMode={isDarkMode}
+                  toggleTheme={toggleTheme}
+                  onLogout={handleLogout}
+                  onOpenCommandPalette={() => setIsPaletteOpen(true)}
+                >
+                  <Routes>
+                    <Route path="/" element={<Navigate to="/overview" replace />} />
+                    <Route path="/login" element={<Navigate to="/overview" replace />} />
+                    <Route path="/overview" element={<Overview onNavigate={handleNavigate} />} />
+                    <Route path="/learn" element={<Learn onNavigate={handleNavigate} />} />
+                    <Route path="/learn/:moduleId" element={<Learn onNavigate={handleNavigate} />} />
+                    <Route path="/model-hub" element={<ModelHub onNavigate={handleNavigate} />} />
+                    <Route path="/playground" element={<Playground />} />
+                    <Route path="/training" element={<Training onNavigate={handleNavigate} />} />
+                    <Route path="/evaluation" element={<Evaluation />} />
+                    <Route path="/mitigation" element={<ErrorMitigation />} />
+                    <Route path="/research" element={<Research />} />
+                    <Route path="/doc-insight" element={<DocInsight />} />
+                    <Route path="/experiments" element={<Experiments />} />
+                    <Route path="/datasets" element={<Datasets />} />
+                    <Route path="/sweep" element={<Sweep />} />
+                    <Route path="/billing" element={<Billing />} />
+                    <Route path="/user-guide" element={<UserGuide />} />
+                    <Route
+                      path="/admin"
+                      element={
+                        currentUser?.role === 'admin' ? (
+                          <AdminBroadcast />
+                        ) : (
+                          <Navigate to="/overview" replace />
+                        )
+                      }
+                    />
+                    <Route
+                      path="/profile"
+                      element={<Profile onLogout={handleLogout} onNavigate={handleNavigate} />}
+                    />
+                    <Route path="*" element={<Navigate to="/overview" replace />} />
+                  </Routes>
+                </Layout>
+
+                <CommandPalette
+                  isOpen={isPaletteOpen}
+                  onClose={() => setIsPaletteOpen(false)}
+                  onNavigate={handleNavigate}
+                  toggleTheme={toggleTheme}
+                  isDarkMode={isDarkMode}
+                  onLogout={handleLogout}
+                  userRole={currentUser?.role}
+                />
+                <AICopilot currentPage={currentPage} />
+              </>
+            }
+          />
+        )}
+      </Routes>
+
+      <ToastContainer
+        notifications={notifications}
+        removeNotification={(id) => setNotifications((prev) => prev.filter((n) => n.id !== id))}
       />
-      <AICopilot currentPage={currentPage} />
-      
-      <ToastContainer notifications={notifications} removeNotification={(id) => setNotifications(prev => prev.filter(n => n.id !== id))} />
     </>
   );
 };

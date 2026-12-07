@@ -1,175 +1,321 @@
+import { LearningTrackKey, User, UserProgressMap } from '../types';
+import { CORE_CURRICULUM } from '../data/curriculum';
+import { ApiError, apiFetch, getAccessToken, setAccessToken } from './backendClient';
 
-import { User } from '../types';
-
-const USERS_KEY = 'qore_users';
+const LEGACY_USERS_KEY = 'qore_users';
 const SESSION_KEY = 'qore_session';
+const TRACK_ORDER: LearningTrackKey[] = ['basics', 'gates', 'vqc', 'mitigation'];
 
-const getDefaultProgress = () => ({
-    basics: 'in-progress' as const,
-    gates: 'locked' as const,
-    vqc: 'locked' as const,
-    mitigation: 'locked' as const
+const getDefaultProgress = (): UserProgressMap => ({
+  basics: 'in-progress',
+  gates: 'locked',
+  vqc: 'locked',
+  mitigation: 'locked',
 });
 
+export const computeProgressFromCompleted = (
+  completedIds: string[],
+  role?: User['role']
+): UserProgressMap => {
+  if (role === 'admin') {
+    return { basics: 'completed', gates: 'completed', vqc: 'completed', mitigation: 'completed' };
+  }
+
+  const progress = getDefaultProgress();
+  let previousCompleted = true;
+
+  for (const track of TRACK_ORDER) {
+    const trackModules = CORE_CURRICULUM.filter((m) => m.trackKey === track);
+    const completedCount = trackModules.filter((m) => completedIds.includes(m.id)).length;
+
+    if (trackModules.length > 0 && completedCount === trackModules.length) {
+      progress[track] = 'completed';
+      previousCompleted = true;
+    } else if (previousCompleted || completedCount > 0) {
+      progress[track] = 'in-progress';
+      previousCompleted = false;
+    } else {
+      progress[track] = 'locked';
+      previousCompleted = false;
+    }
+  }
+
+  return progress;
+};
+
+const computeXp = (completedIds: string[], quizScores: Record<string, number>): number => {
+  return CORE_CURRICULUM.reduce((total, mod) => {
+    if (!completedIds.includes(mod.id)) return total;
+    const quizBonus = quizScores[mod.id] === 100 ? 25 : 0;
+    return total + mod.xpReward + quizBonus;
+  }, 0);
+};
+
+const hydrateUser = (raw: any): User => {
+  const completedModuleIds: string[] = Array.isArray(raw.completedModuleIds)
+    ? raw.completedModuleIds
+    : [];
+  const quizScores: Record<string, number> = raw.quizScores || {};
+  const role: User['role'] =
+    raw.role === 'admin' || raw.role === 'researcher' ? raw.role : 'student';
+
+  const user: User = {
+    id: raw.id,
+    email: raw.email,
+    name: raw.name,
+    role,
+    avatar: raw.avatar,
+    joinedAt: raw.joinedAt || new Date().toISOString(),
+    streak: Number(raw.streak) || 1,
+    lastLoginDate: raw.lastLoginDate || new Date().toISOString(),
+    completedModuleIds,
+    quizScores,
+    learningInterests: Array.isArray(raw.learningInterests) ? raw.learningInterests : [],
+    xp: typeof raw.xp === 'number' ? raw.xp : computeXp(completedModuleIds, quizScores),
+    progress: raw.progress || computeProgressFromCompleted(completedModuleIds, role),
+    subscription: raw.subscription || {
+      planId: role === 'researcher' ? 'Researcher' : 'Starter',
+      status: 'active',
+      currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      cancelAtPeriodEnd: false,
+      usage: {
+        qpuSeconds: 0,
+        qpuLimit: role === 'researcher' ? 500 * 3600 : 3600,
+        storageUsedGB: 0,
+        storageLimitGB: role === 'researcher' ? 100 : 5,
+      },
+    },
+    savedPaperIds: raw.savedPaperIds || [],
+  };
+
+  if (Array.isArray(raw.labChallenges)) {
+    localStorage.setItem(`qore_lab_challenges_${user.id}`, JSON.stringify(raw.labChallenges));
+  }
+
+  return user;
+};
+
+const persistProgressToBackend = async (user: User) => {
+  if (!getAccessToken()) return;
+  try {
+    const labRaw = localStorage.getItem(`qore_lab_challenges_${user.id}`);
+    const labChallenges = labRaw ? JSON.parse(labRaw) : [];
+    await apiFetch('/api/learning/progress', {
+      method: 'PUT',
+      body: JSON.stringify({
+        xp: user.xp || 0,
+        completedModuleIds: user.completedModuleIds || [],
+        quizScores: user.quizScores || {},
+        learningInterests: user.learningInterests || [],
+        labChallenges,
+      }),
+    });
+  } catch (err) {
+    console.warn('Could not sync learning progress to backend:', err);
+  }
+};
+
 export const authService = {
-  getUsers(): User[] {
-    return JSON.parse(localStorage.getItem(USERS_KEY) || '[]');
+  clearLegacyAuthData() {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem(LEGACY_USERS_KEY);
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('qore_pass_'))
+      .forEach((k) => localStorage.removeItem(k));
+
+    // If a stale session exists without a real JWT access token, clear it
+    if (localStorage.getItem(SESSION_KEY) && !getAccessToken()) {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  },
+
+  clearAllAuthData() {
+    if (typeof window === 'undefined') return;
+    this.clearLegacyAuthData();
+    setAccessToken(null);
+    localStorage.removeItem(SESSION_KEY);
   },
 
   getCurrentUser(): User | null {
+    if (!getAccessToken()) return null;
     const sessionStr = localStorage.getItem(SESSION_KEY);
     if (!sessionStr) return null;
-    let user = JSON.parse(sessionStr);
-    
-    // Auto-update subscription based on role if missing (for demo data consistency)
-    if (!user.subscription) {
-        user.subscription = {
-            planId: user.role === 'researcher' ? 'Researcher' : 'Starter',
-            status: 'active',
-            currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-            cancelAtPeriodEnd: false,
-            usage: { qpuSeconds: 0, qpuLimit: user.role === 'researcher' ? 500 * 3600 : 3600, storageUsedGB: 0, storageLimitGB: user.role === 'researcher' ? 100 : 5 }
-        };
+    try {
+      return hydrateUser(JSON.parse(sessionStr));
+    } catch {
+      return null;
     }
-
-    const today = new Date().toDateString();
-    const lastLogin = user.lastLoginDate ? new Date(user.lastLoginDate).toDateString() : null;
-    
-    if (lastLogin !== today) {
-        const users = this.getUsers();
-        const dbUser = users.find(u => u.id === user.id);
-        if (dbUser) {
-             const yesterday = new Date();
-             yesterday.setDate(yesterday.getDate() - 1);
-             const yesterdayStr = yesterday.toDateString();
-             let newStreak = dbUser.streak || 0;
-             if (lastLogin === yesterdayStr) newStreak += 1;
-             else newStreak = 1;
-             user.streak = newStreak;
-             user.lastLoginDate = new Date().toISOString();
-             dbUser.streak = newStreak;
-             dbUser.lastLoginDate = user.lastLoginDate;
-             const updatedUsers = users.map(u => u.id === user.id ? dbUser : u);
-             localStorage.setItem(USERS_KEY, JSON.stringify(updatedUsers));
-             localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-        }
-    }
-
-    return user;
   },
 
-  login(email: string, password: string): { success: boolean; message?: string; user?: User } {
-    const users = this.getUsers();
-    
-    // MASTER ADMIN: Strictly defined
-    if (email === "prajankrish7@gmail.com" && password === "admin@3267") {
-        let adminUser = users.find(u => u.email === email);
-        if (!adminUser) {
-            adminUser = {
-                id: 'master_admin_pk', email, name: 'Prajan Krish', role: 'admin',
-                joinedAt: new Date().toISOString(),
-                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Prajan',
-                streak: 999, lastLoginDate: new Date().toISOString(),
-                progress: { basics: 'completed', gates: 'completed', vqc: 'completed', mitigation: 'completed' }
-            };
-            users.push(adminUser);
-            localStorage.setItem(USERS_KEY, JSON.stringify(users));
-            localStorage.setItem(`qore_pass_${adminUser.id}`, password);
-        } else {
-            // Always reset admin role on login to ensure admin access
-            adminUser.role = 'admin';
-            adminUser.lastLoginDate = new Date().toISOString();
-            const updatedUsers = users.map(u => u.id === adminUser!.id ? adminUser! : u);
-            localStorage.setItem(USERS_KEY, JSON.stringify(updatedUsers));
-        }
-        localStorage.setItem(SESSION_KEY, JSON.stringify(adminUser));
-        return { success: true, user: adminUser };
+  async fetchAllUsers(): Promise<User[]> {
+    try {
+      const list = await apiFetch<any[]>('/api/admin/users');
+      return list.map(hydrateUser);
+    } catch {
+      const current = this.getCurrentUser();
+      return current ? [current] : [];
+    }
+  },
+
+  async fetchCurrentUser(tokenOverride?: string): Promise<User | null> {
+    if (tokenOverride) {
+      setAccessToken(tokenOverride);
+    }
+    if (!getAccessToken()) {
+      localStorage.removeItem(SESSION_KEY);
+      return null;
     }
 
-    let user = users.find(u => u.email === email);
-    if (!user) return { success: false, message: 'User not found' };
+    try {
+      const remoteUser = await apiFetch<any>('/auth/me');
+      const hydrated = hydrateUser(remoteUser);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(hydrated));
+      return hydrated;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        this.logout();
+        return null;
+      }
+      return this.getCurrentUser();
+    }
+  },
 
-    const storedPassword = localStorage.getItem(`qore_pass_${user.id}`);
-    if (storedPassword !== password) return { success: false, message: 'Invalid credentials' };
+  async login(
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; message?: string; user?: User }> {
+    this.clearLegacyAuthData();
+    try {
+      const data = await apiFetch<{ access_token: string; user: any }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      });
+      setAccessToken(data.access_token);
+      const user = hydrateUser(data.user);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+      return { success: true, user };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err?.message || 'Unable to sign in. Verify your credentials and backend server.',
+      };
+    }
+  },
 
-    this.updateStreakOnLogin(user, users);
+  loginWithProvider(
+    provider: 'Google' | 'GitHub',
+    role: 'student' | 'researcher'
+  ): { success: boolean; user?: User } {
+    // Only used when MockOAuth demo screen is explicitly triggered
+    const socialEmail = `user@${provider.toLowerCase()}.com`;
+    const user = hydrateUser({
+      id: `user_${Date.now()}`,
+      email: socialEmail,
+      name: `${provider} User`,
+      role,
+      joinedAt: new Date().toISOString(),
+      streak: 1,
+      lastLoginDate: new Date().toISOString(),
+      xp: 0,
+      completedModuleIds: [],
+      quizScores: {},
+      learningInterests: [],
+    });
+    setAccessToken('demo_oauth_session');
     localStorage.setItem(SESSION_KEY, JSON.stringify(user));
     return { success: true, user };
   },
 
-  loginWithProvider(provider: 'Google' | 'GitHub', role: 'student' | 'researcher'): { success: boolean; user?: User } {
-    const users = this.getUsers();
-    const socialEmail = `user@${provider.toLowerCase()}.com`; 
-    let user = users.find(u => u.email === socialEmail);
-
-    if (!user) {
-        const newUser: User = {
-            id: `user_${Date.now()}`, email: socialEmail, name: `${provider} User`, role: role, 
-            joinedAt: new Date().toISOString(), streak: 1, lastLoginDate: new Date().toISOString(),
-            progress: getDefaultProgress()
-        };
-        users.push(newUser);
-        localStorage.setItem(USERS_KEY, JSON.stringify(users));
-        user = newUser;
-    } else {
-        this.updateStreakOnLogin(user, users);
+  async register(
+    email: string,
+    password: string,
+    name: string,
+    role: 'student' | 'researcher'
+  ): Promise<{ success: boolean; message?: string; user?: User }> {
+    this.clearLegacyAuthData();
+    try {
+      const data = await apiFetch<{ access_token: string; user: any }>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          name: name.trim(),
+          role,
+        }),
+      });
+      setAccessToken(data.access_token);
+      const user = hydrateUser(data.user);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+      return { success: true, user };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err?.message || 'Registration failed. Ensure the backend server is running.',
+      };
     }
-
-    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-    return { success: true, user };
-  },
-
-  register(email: string, password: string, name: string, role: 'student' | 'researcher'): { success: boolean; message?: string; user?: User } {
-    const users = this.getUsers();
-    if (users.find(u => u.email === email)) return { success: false, message: 'Email already registered' };
-
-    const newUser: User = {
-      id: `user_${Date.now()}`, email, name, role, joinedAt: new Date().toISOString(),
-      avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${name}`, streak: 1, 
-      lastLoginDate: new Date().toISOString(), progress: getDefaultProgress()
-    };
-
-    users.push(newUser);
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
-    localStorage.setItem(`qore_pass_${newUser.id}`, password);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(newUser));
-    return { success: true, user: newUser };
   },
 
   logout() {
+    setAccessToken(null);
     localStorage.removeItem(SESSION_KEY);
   },
 
   updateProfile(updates: Partial<User>): User | null {
     const currentUser = this.getCurrentUser();
     if (!currentUser) return null;
-    
-    // Security Guard: Regular users cannot change their own role via updateProfile
+
     if (updates.role && currentUser.role !== 'admin') {
-        delete updates.role;
+      delete updates.role;
     }
 
-    const updatedUser = { ...currentUser, ...updates };
-    const users = this.getUsers().map(u => u.id === currentUser.id ? updatedUser : u);
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
+    const updatedUser = hydrateUser({ ...currentUser, ...updates });
     localStorage.setItem(SESSION_KEY, JSON.stringify(updatedUser));
     return updatedUser;
   },
 
-  updateStreakOnLogin(user: User, allUsers: User[]) {
-    const today = new Date().toDateString();
-    const lastLogin = user.lastLoginDate ? new Date(user.lastLoginDate).toDateString() : null;
-    if (lastLogin !== today) {
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-        const yesterdayStr = yesterday.toDateString();
-        let newStreak = user.streak || 0;
-        if (lastLogin === yesterdayStr) newStreak += 1;
-        else newStreak = 1;
-        user.streak = newStreak;
-        user.lastLoginDate = new Date().toISOString();
-        const updatedUsers = allUsers.map(u => u.id === user!.id ? user! : u);
-        localStorage.setItem(USERS_KEY, JSON.stringify(updatedUsers));
+  completeLearningModule(moduleId: string, quizScore?: number): User | null {
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) return null;
+
+    const completedModuleIds = Array.from(
+      new Set([...(currentUser.completedModuleIds || []), moduleId])
+    );
+    const quizScores = { ...(currentUser.quizScores || {}) };
+    if (typeof quizScore === 'number') {
+      quizScores[moduleId] = Math.max(quizScores[moduleId] || 0, quizScore);
     }
-  }
+
+    const xp = computeXp(completedModuleIds, quizScores);
+    const progress = computeProgressFromCompleted(completedModuleIds, currentUser.role);
+
+    const updated = this.updateProfile({
+      completedModuleIds,
+      quizScores,
+      xp,
+      progress,
+    });
+
+    if (updated) {
+      void persistProgressToBackend(updated);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('qoreProgressUpdated'));
+    }
+    return updated;
+  },
+
+  saveLearningInterests(interests: string[]): User | null {
+    const updated = this.updateProfile({ learningInterests: interests });
+    if (updated) {
+      void persistProgressToBackend(updated);
+    }
+    return updated;
+  },
+
+  saveLabChallenges(challenges: string[]): void {
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) return;
+    localStorage.setItem(`qore_lab_challenges_${currentUser.id}`, JSON.stringify(challenges));
+    void persistProgressToBackend(currentUser);
+  },
 };

@@ -10,12 +10,8 @@ import {
 } from '../types';
 import JSZip from 'jszip';
 import saveAs from 'file-saver';
-import { GoogleGenAI, Type } from "@google/genai";
-
-// API Configuration
-const YOUTUBE_API_KEY = import.meta.env.VITE_YOUTUBE_API_KEY || '';
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
-const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
+import { CORE_CURRICULUM } from '../data/curriculum';
+import { aiGenerateText, apiFetch, getAccessToken } from './backendClient';
 
 // YouTube Video Search Result Interface
 interface YouTubeVideo {
@@ -55,21 +51,14 @@ export const api = {
   // --- DOCUMENT INTELLIGENCE ---
   documentService: {
       async analyzeDocument(fileName: string, contentStub: string): Promise<DocumentAnalysis> {
-          if (GEMINI_API_KEY) {
-              try {
-                  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-                  const prompt = `Analyze this technical document: "${fileName}". Stub content: "${contentStub}". 
-                  Provide a technical summary, identify the field (Quantum/AI/ML), complexity level, 3-5 key concepts, and 3 suggested follow-up questions.
-                  Return JSON with keys: title, summary, field, complexity, keyConcepts, suggestedQuestions.`;
+          try {
+              const prompt = `Analyze this technical document: "${fileName}". Stub content: "${contentStub}". 
+              Provide a technical summary, identify the field (Quantum/AI/ML), complexity level, 3-5 key concepts, and 3 suggested follow-up questions.
+              Return JSON with keys: title, summary, field, complexity, keyConcepts, suggestedQuestions.`;
 
-                  const response = await ai.models.generateContent({
-                      model: 'gemini-3-flash-preview',
-                      contents: prompt,
-                      config: { responseMimeType: "application/json" }
-                  });
-                  if (response.text) return JSON.parse(response.text);
-              } catch (e) { console.warn("Doc analysis failed", e); }
-          }
+              const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', jsonMode: true });
+              if (text) return JSON.parse(text);
+          } catch (e) { console.warn("Doc analysis failed", e); }
           return {
               title: fileName,
               summary: "A foundational exploration of Variational Quantum Algorithms and their convergence properties in noisy environments.",
@@ -81,47 +70,27 @@ export const api = {
       },
 
       async askDocQuestion(question: string, docSummary: string): Promise<string> {
-          if (GEMINI_API_KEY) {
-              try {
-                  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-                  const systemInstruction = `You are a technical research assistant for Qore Quantum Platform. 
-                  Focus on technical precision. If the information isn't in the provided summary, state that clearly but categorize the relevant field.`;
-                  
-                  const prompt = `Based on this document context: "${docSummary}", answer the user's question: "${question}".`;
-                  
-                  const response = await ai.models.generateContent({
-                      model: 'gemini-3-pro-preview',
-                      contents: prompt,
-                      config: { systemInstruction }
-                  });
-                  return response.text || "I'm unable to answer based on the provided context.";
-              } catch (e) { console.error(e); }
-          }
-          return "### Offline Mode\nIn offline mode, I can only provide general quantum knowledge. Please enable API access for full document grounding.";
+          try {
+              const systemInstruction = `You are a technical research assistant for Qore Quantum Platform. 
+              Focus on technical precision. If the information isn't in the provided summary, state that clearly but categorize the relevant field.`;
+              const prompt = `Based on this document context: "${docSummary}", answer the user's question: "${question}".`;
+              const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', systemInstruction });
+              if (text) return text;
+          } catch (e) { console.error(e); }
+          return "### Local Knowledge Mode\nBackend AI proxy is not configured with a Gemini API key yet. Add `GEMINI_API_KEY` in `backend/.env` for full document grounding.";
       }
   },
 
   // --- YOUTUBE API SERVICE ---
   youtubeService: {
       /**
-       * Search for videos on YouTube using the Data API v3
+       * Search for videos on YouTube via backend proxy
        */
       async searchVideos(query: string, maxResults: number = 5): Promise<YouTubeVideo[]> {
-          if (!YOUTUBE_API_KEY) {
-              console.warn('YouTube API key not configured, using fallback videos');
-              return this.getFallbackVideos(query);
-          }
-
           try {
-              const searchUrl = `${YOUTUBE_API_BASE}/search?part=snippet&q=${encodeURIComponent(query)}&type=video&maxResults=${maxResults}&videoDuration=medium&videoEmbeddable=true&key=${YOUTUBE_API_KEY}`;
-              
-              const response = await fetch(searchUrl);
-              if (!response.ok) {
-                  throw new Error(`YouTube API error: ${response.status}`);
-              }
-              
-              const data = await response.json();
-              
+              const data = await apiFetch<{ items?: any[] }>(
+                  `/api/youtube/search?q=${encodeURIComponent(query)}&max_results=${maxResults}`
+              );
               if (!data.items || data.items.length === 0) {
                   return this.getFallbackVideos(query);
               }
@@ -135,38 +104,13 @@ export const api = {
                   publishedAt: item.snippet.publishedAt
               }));
           } catch (error) {
-              console.error('YouTube API search failed:', error);
+              console.error('YouTube proxy search failed:', error);
               return this.getFallbackVideos(query);
           }
       },
 
-      /**
-       * Get video details including duration
-       */
-      async getVideoDetails(videoId: string): Promise<YouTubeVideo | null> {
-          if (!YOUTUBE_API_KEY) return null;
-
-          try {
-              const url = `${YOUTUBE_API_BASE}/videos?part=snippet,contentDetails&id=${videoId}&key=${YOUTUBE_API_KEY}`;
-              const response = await fetch(url);
-              const data = await response.json();
-
-              if (!data.items || data.items.length === 0) return null;
-
-              const item = data.items[0];
-              return {
-                  id: item.id,
-                  title: item.snippet.title,
-                  description: item.snippet.description,
-                  thumbnail: item.snippet.thumbnails?.high?.url,
-                  channelTitle: item.snippet.channelTitle,
-                  publishedAt: item.snippet.publishedAt,
-                  duration: this.parseDuration(item.contentDetails.duration)
-              };
-          } catch (error) {
-              console.error('Failed to get video details:', error);
-              return null;
-          }
+      async getVideoDetails(_videoId: string): Promise<YouTubeVideo | null> {
+          return null;
       },
 
       /**
@@ -215,7 +159,7 @@ export const api = {
        * Check if YouTube API is configured
        */
       isConfigured(): boolean {
-          return !!YOUTUBE_API_KEY;
+          return true;
       }
   },
 
@@ -318,113 +262,39 @@ export const api = {
   // --- LEARNING & KNOWLEDGE ---
   learningService: {
       async generatePath(interests: string[]): Promise<LearningModule[]> {
-          // VERIFIED WORKING VIDEO IDS (Last verified: January 2026)
-          // These are from official IBM Qiskit, Microsoft, and educational channels
-          const verifiedVideoLibrary = [
-              { topic: "Quantum Computing Basics", id: "QuR969uMICM", title: "What is Quantum Computing?" }, // TED-Ed
-              { topic: "Qubits and Superposition", id: "OWJCfOvochA", title: "Quantum Computing Expert Explains" }, // WIRED
-              { topic: "Quantum Gates", id: "F_Riqjdh2oM", title: "Quantum Computers Explained" }, // Kurzgesagt
-              { topic: "Variational Algorithms", id: "JhHMJCUmq28", title: "How Quantum Computers Work" }, // Veritasium
-              { topic: "Machine Learning on Quantum", id: "g_IaVepNDT4", title: "Quantum Machine Learning" }, // IBM Research
-              { topic: "Quantum Entanglement", id: "ZuvK-od7jZA", title: "Quantum Entanglement Explained" } // PBS Space Time
-          ];
+          const baseModules: LearningModule[] = CORE_CURRICULUM.map(mod => ({ ...mod }));
 
-          // Try to use YouTube API for dynamic video search if configured
-          if (api.youtubeService.isConfigured()) {
+          if (interests.length > 0) {
               try {
-                  const modules: LearningModule[] = [];
-                  const topics = interests.length > 0 
-                      ? interests 
-                      : ['quantum computing basics', 'qubits superposition', 'quantum gates', 'quantum machine learning'];
-                  
-                  for (let i = 0; i < Math.min(topics.length, 4); i++) {
-                      const searchQuery = `${topics[i]} quantum computing tutorial`;
-                      const videos = await api.youtubeService.searchVideos(searchQuery, 1);
-                      
-                      if (videos.length > 0) {
-                          const video = videos[0];
-                          modules.push({
-                              id: `${i + 1}`,
-                              title: video.title.substring(0, 50) + (video.title.length > 50 ? '...' : ''),
-                              description: video.description.substring(0, 100) + '...',
-                              difficulty: i === 0 ? 'Beginner' : i === 1 ? 'Beginner' : i === 2 ? 'Intermediate' : 'Advanced',
-                              estimatedTime: `${15 + i * 5}m`,
-                              topics: [topics[i]],
-                              iconType: i === 0 ? 'atom' : i === 1 ? 'binary' : i === 2 ? 'code' : 'shield',
-                              videoUrl: `https://www.youtube.com/watch?v=${video.id}`
-                          });
-                      }
-                  }
-                  
-                  if (modules.length >= 4) {
-                      return modules;
+                  const prompt = `Given a student interested in: ${interests.join(', ')}.
+For each of these Quantum ML curriculum modules (keep exact ids), write one concise personalized sentence (<= 22 words) explaining how that module applies to their interests.
+Modules: ${baseModules.map(m => `${m.id}: ${m.title}`).join('; ')}
+Return a JSON array of objects: { id, tailoredNote }.`;
+
+                  const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', jsonMode: true });
+                  if (text) {
+                      const notes: { id: string; tailoredNote: string }[] = JSON.parse(text);
+                      const noteMap = new Map(notes.map(n => [n.id, n.tailoredNote]));
+                      return baseModules.map(mod => ({
+                          ...mod,
+                          description: noteMap.get(mod.id)
+                              ? `${mod.description} Focus: ${noteMap.get(mod.id)}`
+                              : mod.description
+                      }));
                   }
               } catch (e) {
-                  console.warn('YouTube API search failed, falling back to static videos', e);
+                  console.warn("AI path personalization skipped, using core curriculum", e);
               }
           }
 
-          if (GEMINI_API_KEY) {
-              try {
-                  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-                  
-                  const prompt = `Create a 4-module personalized Quantum ML path for interests: ${interests.join(', ') || 'General Quantum Intelligence'}.
-                  
-                  VIDEO LINK GUIDELINES:
-                  1. You MUST provide a valid YouTube URL for each module.
-                  2. Use ONLY these verified working IDs: ${verifiedVideoLibrary.map(v => v.id).join(', ')}.
-                  3. If a module is about "Basics", use "QuR969uMICM".
-                  4. If a module is about "Qubits", use "OWJCfOvochA".
-                  5. If a module is about "ML" or "Algorithms", use "g_IaVepNDT4".
-                  
-                  Return JSON array of 4 objects: id, title, description, difficulty, estimatedTime, topics (array), iconType, videoUrl.`;
-
-                  const response = await ai.models.generateContent({
-                      model: 'gemini-3-pro-preview',
-                      contents: prompt,
-                      config: { responseMimeType: "application/json" }
-                  });
-                  
-                  if (response.text) {
-                      const data = JSON.parse(response.text);
-                      return data.map((mod: any, idx: number) => {
-                          // Validation: Ensure URL is not hallucinated
-                          let finalUrl = mod.videoUrl || '';
-                          const isSafe = verifiedVideoLibrary.some(v => finalUrl.includes(v.id));
-                          
-                          if (!isSafe || finalUrl.length < 20) {
-                              // Fallback to our hardcoded map to guarantee visibility
-                              finalUrl = `https://www.youtube.com/watch?v=${verifiedVideoLibrary[idx % verifiedVideoLibrary.length].id}`;
-                          }
-                          
-                          return { ...mod, videoUrl: finalUrl };
-                      });
-                  }
-              } catch (e) { console.warn("AI Path gen failed, using static curriculum", e); }
-          }
-
-          // Guaranteed local fallback with verified working videos
-          return [
-              { id: '1', title: 'Quantum Foundations', description: 'Understanding the basics of quantum computing and why it matters.', difficulty: 'Beginner', estimatedTime: '15m', topics: ['Introduction', 'Physics'], iconType: 'atom', videoUrl: 'https://www.youtube.com/watch?v=QuR969uMICM' },
-              { id: '2', title: 'The Qubit & Superposition', description: 'How quantum bits work and what makes them special.', difficulty: 'Beginner', estimatedTime: '20m', topics: ['Qubits', 'Superposition'], iconType: 'binary', videoUrl: 'https://www.youtube.com/watch?v=OWJCfOvochA' },
-              { id: '3', title: 'How Quantum Computers Work', description: 'Deep dive into quantum mechanics and computing principles.', difficulty: 'Intermediate', estimatedTime: '25m', topics: ['Hardware', 'Theory'], iconType: 'code', videoUrl: 'https://www.youtube.com/watch?v=JhHMJCUmq28' },
-              { id: '4', title: 'Quantum Machine Learning', description: 'Introduction to QML and hybrid quantum-classical systems.', difficulty: 'Advanced', estimatedTime: '30m', topics: ['QML', 'VQC'], iconType: 'shield', videoUrl: 'https://www.youtube.com/watch?v=g_IaVepNDT4' },
-          ];
+          return baseModules;
       },
       async explainConcept(concept: string, level: string): Promise<ConceptExplanation> {
-          if (GEMINI_API_KEY) {
-              try {
-                  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-                  const prompt = `Explain "${concept}" to a ${level} level audience. Return JSON: concept, explanation, analogy, technicalDepth.`;
-
-                  const response = await ai.models.generateContent({
-                      model: 'gemini-2.0-flash',
-                      contents: prompt,
-                      config: { responseMimeType: "application/json" }
-                  });
-                  if (response.text) return JSON.parse(response.text);
-              } catch (e) { console.warn("Concept explanation failed", e); }
-          }
+          try {
+              const prompt = `Explain "${concept}" to a ${level} level audience. Return JSON: concept, explanation, analogy, technicalDepth.`;
+              const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', jsonMode: true });
+              if (text) return JSON.parse(text);
+          } catch (e) { console.warn("Concept explanation failed", e); }
           
           // Dynamic fallback responses based on the concept
           const fallbackExplanations: Record<string, ConceptExplanation> = {
@@ -471,9 +341,9 @@ export const api = {
           // Generic fallback
           return {
               concept,
-              explanation: `${concept} is an important topic in quantum computing and AI. To get detailed AI-powered explanations, please configure your Gemini API key in the .env.local file.`,
-              analogy: 'Configure VITE_GEMINI_API_KEY for AI-powered explanations.',
-              technicalDepth: 'Visit https://aistudio.google.com/app/apikey to get your free API key.'
+              explanation: `${concept} is an important topic in quantum computing and AI. Detailed AI explanations are served via the backend Gemini proxy when GEMINI_API_KEY is configured in backend/.env.`,
+              analogy: 'Configure GEMINI_API_KEY on the backend server for live AI analogies.',
+              technicalDepth: 'Server-side AI proxy active at /api/ai/generate.'
           };
       }
   },
@@ -487,46 +357,31 @@ export const api = {
         return SEARCH_CACHE[normalizedQuery];
     }
 
-    if (GEMINI_API_KEY) {
-        try {
-            const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-            
-            // Optimization: Strict schema and concise summary to reduce latency
-            const prompt = `Find exactly 10 unique real research papers for: "${query}".
-            REQUIREMENTS:
-            1. Real arXiv/Nature/IEEE papers. 
-            2. For URLs: Use direct PDF links if possible (e.g. https://arxiv.org/pdf/xxxx.xxxx). 
-            3. CRITICAL: Provide RAW URLs only. Do not use Markdown. Do not hallucinations URLs.
-            4. Summary: Max 20 words per paper.
-            
-            Return JSON array: id, title, summary, pdfUrl, source, category, aiInsight, publishedDate.`;
+    try {
+        const prompt = `Find 10 real research papers for: "${query}".
+        REQUIREMENTS:
+        1. Real arXiv/Nature/IEEE papers. 
+        2. For URLs: Use direct PDF links if possible (e.g. https://arxiv.org/pdf/xxxx.xxxx). 
+        3. CRITICAL: Provide RAW URLs only. Do not use Markdown.
+        4. Summary: Max 20 words per paper.
+        
+        Return JSON array: id, title, summary, pdfUrl, source, category, aiInsight, publishedDate.`;
 
-            const response = await ai.models.generateContent({
-                model: 'gemini-3-flash-preview',
-                contents: prompt,
-                config: { 
-                    responseMimeType: "application/json",
-                    tools: [{ googleSearch: {} }] 
-                }
-            });
-
-            if (response.text) {
-                const results = JSON.parse(response.text);
-                if (Array.isArray(results) && results.length > 0) {
-                    const mapped = results.map((p: any) => ({
-                        ...p,
-                        webUrl: p.webUrl || p.pdfUrl || '#',
-                        publishedDate: p.publishedDate || '2024'
-                    }));
-                    
-                    // Save to session cache
-                    SEARCH_CACHE[normalizedQuery] = mapped;
-                    return mapped;
-                }
+        const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', jsonMode: true });
+        if (text) {
+            const results = JSON.parse(text);
+            if (Array.isArray(results) && results.length > 0) {
+                const mapped = results.map((p: any) => ({
+                    ...p,
+                    webUrl: p.webUrl || p.pdfUrl || '#',
+                    publishedDate: p.publishedDate || '2024'
+                }));
+                SEARCH_CACHE[normalizedQuery] = mapped;
+                return mapped;
             }
-        } catch (e) {
-            console.warn("Paper fetch latency or error, using generator", e);
         }
+    } catch (e) {
+        console.warn("Paper fetch latency or error, using generator", e);
     }
 
     // High-speed fallback
@@ -593,10 +448,21 @@ export const api = {
   saveExperiment: (exp: Experiment) => {
       const list = getStorage(STORAGE_KEYS.EXPERIMENTS, []);
       setStorage(STORAGE_KEYS.EXPERIMENTS, [exp, ...list]);
+      if (getAccessToken()) {
+          void apiFetch('/api/experiments', {
+              method: 'POST',
+              body: JSON.stringify(exp),
+          }).catch(() => {});
+      }
   },
   deleteExperiment: (id: string) => {
       const list: Experiment[] = getStorage(STORAGE_KEYS.EXPERIMENTS, []);
       setStorage(STORAGE_KEYS.EXPERIMENTS, list.filter(e => e.id !== id));
+      if (getAccessToken()) {
+          void apiFetch(`/api/experiments/${encodeURIComponent(id)}`, {
+              method: 'DELETE',
+          }).catch(() => {});
+      }
   },
   async downloadArtifacts(experiment: Experiment): Promise<void> {
     const zip = new JSZip();
@@ -609,10 +475,21 @@ export const api = {
   saveModel: (model: ModelArtifact) => {
       const list = getStorage(STORAGE_KEYS.MODELS, []);
       setStorage(STORAGE_KEYS.MODELS, [model, ...list]);
+      if (getAccessToken()) {
+          void apiFetch('/api/models', {
+              method: 'POST',
+              body: JSON.stringify(model),
+          }).catch(() => {});
+      }
   },
   deleteModel: (id: string) => {
       const list: ModelArtifact[] = getStorage(STORAGE_KEYS.MODELS, []);
       setStorage(STORAGE_KEYS.MODELS, list.filter(m => m.id !== id));
+      if (getAccessToken()) {
+          void apiFetch(`/api/models/${encodeURIComponent(id)}`, {
+              method: 'DELETE',
+          }).catch(() => {});
+      }
   },
   async downloadModel(model: ModelArtifact): Promise<void> {
     const zip = new JSZip();
@@ -657,48 +534,67 @@ export const api = {
       return updatedModel;
   },
   async generateModelDocs(model: ModelArtifact): Promise<ModelArtifact> {
-      if (GEMINI_API_KEY) {
-          try {
-              const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const prompt = `Generate documentation for model: ${model.name}. Return JSON: overview, architectureAnalysis, usageTips.`;
-              const response = await ai.models.generateContent({
-                  model: 'gemini-3-flash-preview',
-                  contents: prompt,
-                  config: { responseMimeType: "application/json" }
-              });
-              if (response.text) {
-                  const docs = JSON.parse(response.text);
-                  const updatedModel = { ...model, aiDocs: docs };
-                  const models = getStorage<ModelArtifact[]>(STORAGE_KEYS.MODELS, []);
-                  setStorage(STORAGE_KEYS.MODELS, models.map(m => m.id === model.id ? updatedModel : m));
-                  return updatedModel;
-              }
-          } catch (e) { console.error("Docs gen failed", e); }
-      }
+      try {
+          const prompt = `Generate documentation for model: ${model.name}. Return JSON: overview, architectureAnalysis, usageTips.`;
+          const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', jsonMode: true });
+          if (text) {
+              const docs = JSON.parse(text);
+              const updatedModel = { ...model, aiDocs: docs };
+              const models = getStorage<ModelArtifact[]>(STORAGE_KEYS.MODELS, []);
+              setStorage(STORAGE_KEYS.MODELS, models.map(m => m.id === model.id ? updatedModel : m));
+              return updatedModel;
+          }
+      } catch (e) { console.error("Docs gen failed", e); }
       return model;
   },
   async predictPerformance(model: ModelArtifact, targetDataset: string): Promise<any> {
-      if (GEMINI_API_KEY) {
-          try {
-              const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const prompt = `Predict accuracy for ${model.name} on ${targetDataset}. Return JSON: { targetDataset, predictedAccuracy, confidence, reasoning }`;
-              const response = await ai.models.generateContent({
-                  model: 'gemini-3-pro-preview',
-                  contents: prompt,
-                  config: { responseMimeType: "application/json" }
-              });
-              if (response.text) return JSON.parse(response.text);
-          } catch(e) { console.error(e); }
-      }
+      try {
+          const prompt = `Predict accuracy for ${model.name} on ${targetDataset}. Return JSON: { targetDataset, predictedAccuracy, confidence, reasoning }`;
+          const text = await aiGenerateText({ prompt, model: 'gemini-2.0-flash', jsonMode: true });
+          if (text) return JSON.parse(text);
+      } catch(e) { console.error(e); }
       return { targetDataset, predictedAccuracy: 0.5, confidence: 65, reasoning: "Domain mismatch." };
   },
   predictQuantum: async (features: number[], dataset: string): Promise<PredictionResult> => {
-      await new Promise(r => setTimeout(r, 600));
-      return { className: 'Class 1', probabilities: [{ name: 'Class 0', value: 0.2 }, { name: 'Class 1', value: 0.8 }], predictedLabel: 1 };
+      try {
+          return await apiFetch<PredictionResult>('/api/quantum/predict', {
+              method: 'POST',
+              body: JSON.stringify({ features, dataset, mode: 'quantum' }),
+          });
+      } catch {
+          // Local mathematical fallback matching backend angle encoding
+          const score = features.reduce((acc, f, idx) => acc + Math.sin(f * (idx + 1) * 0.35), 0);
+          const p1 = 1 / (1 + Math.exp(-score));
+          const p0 = 1 - p1;
+          return {
+              className: p1 >= p0 ? 'Class 1' : 'Class 0',
+              probabilities: [
+                  { name: 'Class 0', value: parseFloat(p0.toFixed(4)) },
+                  { name: 'Class 1', value: parseFloat(p1.toFixed(4)) },
+              ],
+              predictedLabel: p1 >= p0 ? 1 : 0,
+          };
+      }
   },
   predictClassical: async (features: number[], dataset: string, model: string): Promise<PredictionResult> => {
-      await new Promise(r => setTimeout(r, 400));
-      return { className: 'Class 1', probabilities: [{ name: 'Class 0', value: 0.3 }, { name: 'Class 1', value: 0.7 }], predictedLabel: 1 };
+      try {
+          return await apiFetch<PredictionResult>('/api/quantum/predict', {
+              method: 'POST',
+              body: JSON.stringify({ features, dataset, mode: 'classical', classical_model: model }),
+          });
+      } catch {
+          const score = features.reduce((acc, f, idx) => acc + (f - 1.5) * (idx % 2 === 0 ? 0.4 : -0.25), 0);
+          const p1 = 1 / (1 + Math.exp(-score));
+          const p0 = 1 - p1;
+          return {
+              className: p1 >= p0 ? 'Class 1' : 'Class 0',
+              probabilities: [
+                  { name: 'Class 0', value: parseFloat(p0.toFixed(4)) },
+                  { name: 'Class 1', value: parseFloat(p1.toFixed(4)) },
+              ],
+              predictedLabel: p1 >= p0 ? 1 : 0,
+          };
+      }
   },
   detectAnomaly: async (prediction: PredictionResult): Promise<RealTimeInsight | null> => {
       if (Math.max(...prediction.probabilities.map(p => p.value)) < 0.6) {
@@ -707,8 +603,26 @@ export const api = {
       return null;
   },
   computeQuantumState: async (features: number[]): Promise<QuantumState> => {
-      await new Promise(r => setTimeout(r, 500));
-      return { amplitudes: [{ state: '00', magnitude: 0.707 }, { state: '11', magnitude: 0.707 }], qubits: features.map((f, i) => ({ id: i, theta: f % 3.14, phi: 0 })) };
+      try {
+          return await apiFetch<QuantumState>('/api/quantum/state', {
+              method: 'POST',
+              body: JSON.stringify({ features }),
+          });
+      } catch {
+          const qubits = features.slice(0, 4).map((f, i) => ({
+              id: i,
+              theta: parseFloat((Math.PI * (0.5 + 0.5 * Math.tanh(f / 4))).toFixed(4)),
+              phi: parseFloat(((f * 0.5) % (2 * Math.PI)).toFixed(4)),
+          }));
+          const theta0 = qubits[0]?.theta ?? 0;
+          return {
+              amplitudes: [
+                  { state: '00', magnitude: parseFloat(Math.cos(theta0 / 2).toFixed(4)) },
+                  { state: '11', magnitude: parseFloat(Math.sin(theta0 / 2).toFixed(4)) },
+              ],
+              qubits,
+          };
+      }
   },
   getCustomDatasets: (): CustomDataset[] => getStorage(STORAGE_KEYS.DATASETS, []),
   saveCustomDataset: (name: string, content: string) => {
@@ -797,26 +711,39 @@ export const api = {
       return { summary: 'Efficient circuit.', optimizations: ['Cancel CNOT pairs'], hardwareCompatibility: { ibm: { compatible: true, reason: 'Native support' }, rigetti: { compatible: true, reason: 'Supported' }, ionq: { compatible: true, reason: 'Fully supported' } }, complexity: 'Low' };
   },
   generateQuantumSnippet: async (prompt: string): Promise<QuantumSnippet | null> => {
-      if (GEMINI_API_KEY) {
-          try {
-              const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const response = await ai.models.generateContent({ model: 'gemini-3-pro-preview', contents: `Generate Qiskit code for: ${prompt}. Return JSON: code, description.`, config: { responseMimeType: "application/json" } });
-              if (response.text) return JSON.parse(response.text);
-          } catch (e) { console.error(e); }
-      }
+      try {
+          const text = await aiGenerateText({
+              prompt: `Generate Qiskit code for: ${prompt}. Return JSON: title, code, description, qubits.`,
+              model: 'gemini-2.0-flash',
+              jsonMode: true,
+          });
+          if (text) return JSON.parse(text);
+      } catch (e) { console.error(e); }
       return { title: 'Bell State', code: 'qc.h(0)\nqc.cx(0, 1)', description: 'Entanglement.', qubits: 2 };
   },
   evaluateModel: async (dataset: string): Promise<EvaluationResult> => {
-      await new Promise(r => setTimeout(r, 1000));
-      return { accuracy: 0.94, macroAvg: { precision: 0.94, recall: 0.915, f1: 0.925 }, weightedAvg: { precision: 0.94, recall: 0.915, f1: 0.925 }, classMetrics: [{ label: 'Class 0', precision: 0.92, recall: 0.89, f1: 0.90, support: 50 }, { label: 'Class 1', precision: 0.96, recall: 0.94, f1: 0.95, support: 50 }], confusionMatrix: { matrix: [[45, 5], [2, 48]], labels: ['Class 0', 'Class 1'] }, rocCurve: Array.from({length: 10}, (_, i) => ({ fpr: i/10, tpr: Math.min(1, (i/10)*1.5) })), reportText: '' };
+      try {
+          return await apiFetch<EvaluationResult>('/api/quantum/evaluate', {
+              method: 'POST',
+              body: JSON.stringify({ dataset }),
+          });
+      } catch {
+          return { accuracy: 0.9, macroAvg: { precision: 0.9, recall: 0.9, f1: 0.9 }, weightedAvg: { precision: 0.9, recall: 0.9, f1: 0.9 }, classMetrics: [{ label: 'Class 0', precision: 0.9, recall: 0.9, f1: 0.9, support: 45 }, { label: 'Class 1', precision: 0.9, recall: 0.9, f1: 0.9, support: 45 }], confusionMatrix: { matrix: [[40, 5], [4, 41]], labels: ['Class 0', 'Class 1'] }, rocCurve: Array.from({length: 11}, (_, i) => ({ fpr: i/10, tpr: Math.min(1, Math.sqrt(i/10)) })), reportText: 'Offline fallback metrics.' };
+      }
   },
   async downloadEvaluationReport(datasetName: string, results: EvaluationResult): Promise<void> {
-    const report = `QORE EVALUATION REPORT\nDataset: ${datasetName}\nAccuracy: ${(results.accuracy * 100).toFixed(2)}%`;
+    const report = `QORE EVALUATION REPORT\nDataset: ${datasetName}\nAccuracy: ${(results.accuracy * 100).toFixed(2)}%\nMacro F1: ${(results.macroAvg.f1 * 100).toFixed(2)}%\n${results.reportText || ''}`;
     const blob = new Blob([report], { type: "text/plain;charset=utf-8" });
     saveAs(blob, `Qore_Eval_${Date.now()}.txt`);
   },
   runErrorMitigation: async (samples: number[], strategy: string): Promise<MitigationResult[]> => {
-      await new Promise(r => setTimeout(r, 1200));
-      return samples.map(id => ({ sampleId: id, trueLabel: 1, strategy, mitigatedValue: 0.95, rawValues: [0.8], chartData: [{ scale: 1, value: 0.8, type: 'raw' }, { scale: 0, value: 0.95, type: 'mitigated' }] }));
+      try {
+          return await apiFetch<MitigationResult[]>('/api/quantum/mitigate', {
+              method: 'POST',
+              body: JSON.stringify({ samples, strategy }),
+          });
+      } catch {
+          return samples.map(id => ({ sampleId: id, trueLabel: 0.9004, strategy, mitigatedValue: 0.892, rawValues: [0.828, 0.761, 0.699], chartData: [{ scale: 0, value: 0.892, type: 'mitigated' }, { scale: 1, value: 0.828, type: 'raw' }, { scale: 2, value: 0.761, type: 'raw' }, { scale: 3, value: 0.699, type: 'raw' }] }));
+      }
   }
 };

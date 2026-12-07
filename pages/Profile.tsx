@@ -91,15 +91,25 @@ export const Profile: React.FC<ProfileProps> = ({ onLogout, onNavigate }) => {
            </Card>
 
            <div className="grid grid-cols-2 gap-6">
-              <Card className="bg-gradient-to-br from-violet-500 to-indigo-600 text-white border-none shadow-lg">
-                 <Cpu className="w-8 h-8 mb-4 opacity-80" />
-                 <p className="text-3xl font-black">{stats.models}</p>
-                 <p className="text-sm font-medium">Saved Models</p>
+              <Card className="border-l-4 border-l-violet-500">
+                 <div className="flex items-center justify-between mb-3">
+                   <div className="p-2.5 rounded-xl bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400">
+                     <Cpu className="w-5 h-5" />
+                   </div>
+                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Registry</span>
+                 </div>
+                 <p className="text-3xl font-black text-slate-900 dark:text-white">{stats.models}</p>
+                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">Saved Models</p>
               </Card>
-              <Card className="bg-gradient-to-br from-emerald-400 to-teal-500 text-white border-none shadow-lg">
-                 <Activity className="w-8 h-8 mb-4 opacity-80" />
-                 <p className="text-3xl font-black">{stats.experiments}</p>
-                 <p className="text-sm font-medium">Total Runs</p>
+              <Card className="border-l-4 border-l-emerald-500">
+                 <div className="flex items-center justify-between mb-3">
+                   <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400">
+                     <Activity className="w-5 h-5" />
+                   </div>
+                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">History</span>
+                 </div>
+                 <p className="text-3xl font-black text-slate-900 dark:text-white">{stats.experiments}</p>
+                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">Total Runs</p>
               </Card>
            </div>
 

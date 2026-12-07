@@ -1,4 +1,13 @@
 
+export type LearningTrackKey = 'basics' | 'gates' | 'vqc' | 'mitigation';
+
+export interface UserProgressMap {
+  basics: 'locked' | 'in-progress' | 'completed';
+  gates: 'locked' | 'in-progress' | 'completed';
+  vqc: 'locked' | 'in-progress' | 'completed';
+  mitigation: 'locked' | 'in-progress' | 'completed';
+}
+
 export interface User {
   id: string;
   email: string;
@@ -8,12 +17,11 @@ export interface User {
   joinedAt: string;
   streak?: number;
   lastLoginDate?: string;
-  progress?: {
-    basics: 'locked' | 'in-progress' | 'completed';
-    gates: 'locked' | 'in-progress' | 'completed';
-    vqc: 'locked' | 'in-progress' | 'completed';
-    mitigation: 'locked' | 'in-progress' | 'completed';
-  };
+  xp?: number;
+  completedModuleIds?: string[];
+  quizScores?: Record<string, number>;
+  learningInterests?: string[];
+  progress?: UserProgressMap;
   subscription?: Subscription;
   savedPaperIds?: string[];
 }
@@ -411,15 +419,38 @@ export interface RealTimeInsight {
   severity: 'info' | 'warning' | 'success';
 }
 
+export interface LessonSection {
+  heading: string;
+  body: string;
+  keyTakeaway?: string;
+  formula?: string;
+  codeSnippet?: string;
+}
+
+export interface LessonQuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
 export interface LearningModule {
   id: string;
+  trackKey: LearningTrackKey;
+  order: number;
   title: string;
   description: string;
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
   estimatedTime: string;
+  xpReward: number;
   topics: string[];
   iconType: 'atom' | 'binary' | 'code' | 'shield';
   videoUrl?: string;
+  sections?: LessonSection[];
+  quiz?: LessonQuizQuestion[];
+  labPrompt?: string;
+  targetPage?: PageView;
   relatedResources?: { title: string; url: string }[];
 }
 

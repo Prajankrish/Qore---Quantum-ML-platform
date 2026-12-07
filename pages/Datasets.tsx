@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Card, SectionTitle, Button, Badge, Modal } from '../components/UI';
+import { Card, SectionTitle, Button, Badge, Modal, ConfirmModal } from '../components/UI';
 import { api } from '../services/api';
 import { CustomDataset, DatasetPreview, DatasetAnalysis } from '../types';
 import { Upload, Trash2, FileSpreadsheet, Eye, Database, Search, Sigma, TableProperties, Sparkles, Wand2, Scale, Binary, Brain } from 'lucide-react';
@@ -23,6 +23,7 @@ export const Datasets: React.FC = () => {
   const [analyzing, setAnalyzing] = useState(false);
   const [showAnalysisModal, setShowAnalysisModal] = useState(false);
   const [analyzedDatasetName, setAnalyzedDatasetName] = useState('');
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   useEffect(() => {
     loadDatasets();
@@ -52,10 +53,15 @@ export const Datasets: React.FC = () => {
   };
 
   const handleDelete = (id: string) => {
-    if (window.confirm('Are you sure you want to delete this dataset?')) {
-      api.deleteCustomDataset(id);
-      loadDatasets();
-    }
+    setDeleteTargetId(id);
+  };
+
+  const confirmDelete = () => {
+    if (!deleteTargetId) return;
+    api.deleteCustomDataset(deleteTargetId);
+    loadDatasets();
+    setDeleteTargetId(null);
+    if ((window as any).notify) (window as any).notify('info', 'Dataset deleted.');
   };
 
   const handlePreview = (ds: CustomDataset) => {
@@ -325,6 +331,15 @@ export const Datasets: React.FC = () => {
               </div>
           ) : null}
       </Modal>
+
+      <ConfirmModal
+        isOpen={!!deleteTargetId}
+        title="Delete Dataset"
+        message="Are you sure you want to remove this custom dataset? This action cannot be undone."
+        confirmLabel="Delete"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTargetId(null)}
+      />
     </div>
   );
 };
